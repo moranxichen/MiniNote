@@ -13,7 +13,7 @@ use crate::model::{
     AlarmConfig, Category, ImageRef, Note, NoteProtection, ProtectedPayload, VaultData,
     CATEGORY_COLORS,
 };
-use crate::storage::{MigrationMode, StorageEngine};
+use crate::storage::{MergeSummary, MigrationMode, StorageEngine};
 
 pub struct UnlockedNoteSession {
     pub key: SecretKey,
@@ -657,17 +657,20 @@ impl AppState {
         &mut self,
         new_dir: PathBuf,
         mode: MigrationMode,
-    ) -> Result<bool, String> {
-        let switched_vault = mode == MigrationMode::SwitchOnly;
-        let new_vault = self
+    ) -> Result<(bool, Option<MergeSummary>), String> {
+        let (new_vault, merge_summary) = self
             .storage
             .change_data_dir(new_dir, mode, &self.vault)?;
-        if switched_vault {
+        let switched_vault = mode == MigrationMode::SwitchOnly;
+        let vault_replaced = matches!(mode, MigrationMode::SwitchOnly | MigrationMode::MergeWithNew);
+        if vault_replaced {
             self.vault = new_vault;
+        }
+        if switched_vault {
             self.unlocked.clear();
         }
         self.dirty = false;
-        Ok(switched_vault)
+        Ok((vault_replaced, merge_summary))
     }
 }
 

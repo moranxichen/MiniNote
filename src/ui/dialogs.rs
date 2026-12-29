@@ -213,7 +213,7 @@ unsafe extern "system" fn modal_wnd_proc(
                 .get(&(dis.CtlID as usize))
                 .copied()
                 .unwrap_or(BtnVariant::Secondary);
-            let bg = if dis.CtlID <= 3 {
+            let bg = if dis.CtlID <= 4 {
                 ctx.theme.canvas
             } else {
                 ctx.theme.card
@@ -1461,7 +1461,7 @@ pub fn show_settings_dialog(owner: HWND) {
                 mk_btn(dlg, 13, "打开目录", BS_OWNERDRAW as u32, 444, 138, 66, 30, d, font, th.dark);
                 mk_label(
                     dlg,
-                    "提示：更换路径时可自动迁移当前加密数据库与图片，或加载目标目录已有数据。",
+                    "提示：更换路径时可迁移当前数据；若目标已有数据，支持合并两边数据、仅切换或覆盖。",
                     26,
                     176,
                     484,
@@ -1672,6 +1672,107 @@ pub fn show_settings_dialog(owner: HWND) {
     }
 }
 
+unsafe fn ask_existing_vault_action(owner: HWND, new_dir: &std::path::Path) -> Option<MigrationMode> {
+    let result: std::rc::Rc<RefCell<Option<MigrationMode>>> = std::rc::Rc::new(RefCell::new(None));
+    let res_cmd = result.clone();
+    let dir_str = new_dir.to_string_lossy().to_string();
+
+    run_modal_dialog(
+        owner,
+        "目标目录已有便签数据",
+        540,
+        292,
+        vec![
+            (1, BtnVariant::Primary),
+            (2, BtnVariant::Secondary),
+            (3, BtnVariant::Danger),
+            (4, BtnVariant::Secondary),
+        ],
+        Some(Box::new(|hdc, _rc, d, th| {
+            draw_card(hdc, 14, 12, 496, 178, d, th);
+        })),
+        move |dlg, d, font, th| {
+            mk_label(
+                dlg,
+                "检测到所选目录已存在 MiniNote 数据文件 (vault.mnd)：",
+                28,
+                24,
+                468,
+                22,
+                d,
+                font,
+            );
+            mk_edit(dlg, 10, &dir_str, ES_READONLY as u32, 28, 48, 468, 24, d, font);
+            mk_label(
+                dlg,
+                "• 合并两边数据（推荐）：保留两边全部便签、图片与分类；同名分类自动归并，相同便签自动去重，冲突便签各自保留副本，旧目录原数据保留不动。",
+                28,
+                84,
+                468,
+                38,
+                d,
+                font,
+            );
+            mk_label(
+                dlg,
+                "• 仅切换读取：直接加载目标目录已有数据，不改动目标目录文件。",
+                28,
+                128,
+                468,
+                22,
+                d,
+                font,
+            );
+            mk_label(
+                dlg,
+                "• 覆盖目标目录：用当前数据替换目标目录文件（目标旧数据将被覆盖）。",
+                28,
+                154,
+                468,
+                22,
+                d,
+                font,
+            );
+
+            mk_btn(dlg, 1, "合并两边数据（推荐）", BS_OWNERDRAW as u32, 14, 206, 156, 32, d, font, th.dark);
+            mk_btn(dlg, 2, "仅切换读取", BS_OWNERDRAW as u32, 180, 206, 110, 32, d, font, th.dark);
+            mk_btn(dlg, 3, "覆盖目标目录", BS_OWNERDRAW as u32, 300, 206, 114, 32, d, font, th.dark);
+            mk_btn(dlg, 4, "取消", BS_OWNERDRAW as u32, 424, 206, 86, 32, d, font, th.dark);
+        },
+        move |dlg, msg, wparam, _lparam| {
+            if msg == WM_COMMAND {
+                match wparam.0 & 0xFFFF {
+                    1 => {
+                        *res_cmd.borrow_mut() = Some(MigrationMode::MergeWithNew);
+                        let _ = DestroyWindow(dlg);
+                        return Some(LRESULT(0));
+                    }
+                    2 => {
+                        *res_cmd.borrow_mut() = Some(MigrationMode::SwitchOnly);
+                        let _ = DestroyWindow(dlg);
+                        return Some(LRESULT(0));
+                    }
+                    3 => {
+                        *res_cmd.borrow_mut() = Some(MigrationMode::CopyToNew);
+                        let _ = DestroyWindow(dlg);
+                        return Some(LRESULT(0));
+                    }
+                    4 => {
+                        *res_cmd.borrow_mut() = None;
+                        let _ = DestroyWindow(dlg);
+                        return Some(LRESULT(0));
+                    }
+                    _ => {}
+                }
+            }
+            None
+        },
+    );
+
+    let out = *result.borrow();
+    out
+}
+
 unsafe fn handle_change_storage_dir(
     dlg: HWND,
     new_dir: PathBuf,
@@ -1683,16 +1784,9 @@ unsafe fn handle_change_storage_dir(
     }
 
     let mode = if StorageEngine::has_vault_at(&new_dir) {
-        if ui::msg_confirm(
-            dlg,
-            "目标目录已有便签数据",
-            "检测到所选文件夹已存在 MiniNote 数据文件 (vault.mnd)。\n\n\
-            点击「是」：直接切换并加载目标目录已有数据\n\
-            点击「否」：将当前便签数据复制并覆盖到目标目录",
-        ) {
-            MigrationMode::SwitchOnly
-        } else {
-            MigrationMode::CopyToNew
+        match ask_existing_vault_action(dlg, &new_dir) {
+            Some(m) => m,
+            None => return,
         }
     } else if ui::msg_confirm(
         dlg,
@@ -1707,21 +1801,54 @@ unsafe fn handle_change_storage_dir(
     };
 
     match state::with_app_mut(|a| a.change_data_dir(new_dir.clone(), mode)) {
-        Ok(switched_vault) => {
+        Ok((vault_replaced, merge_summary)) => {
             if let Some(sc) = ctrls.borrow().as_ref() {
                 let wpath = ui::to_wide(&new_dir.to_string_lossy());
                 let _ = SetWindowTextW(sc.ed_path, PCWSTR(wpath.as_ptr()));
             }
-            if switched_vault {
-                sticky::close_all_sticky_windows_without_changing_open_flag();
-                sticky::open_all_saved_desktop_notes();
+            if let Some(summary) = merge_summary {
+                let new_open_ids: Vec<String> = state::with_app(|a| {
+                    a.vault
+                        .notes
+                        .iter()
+                        .filter(|n| n.is_open && !a.sticky_windows.contains_key(&n.id))
+                        .map(|n| n.id.clone())
+                        .collect()
+                });
+                for id in new_open_ids {
+                    sticky::open_or_focus_sticky(&id);
+                }
+                manager::refresh_manager();
+                ui::msg_info(
+                    dlg,
+                    "存储路径已更新（已合并）",
+                    &format!(
+                        "已将两边数据合并并切换至：\n{}\n\n\
+                        • 新增目标便签：{} 条\n\
+                        • 保留冲突副本：{} 条\n\
+                        • 自动去重便签：{} 条\n\
+                        • 新增分类：{} 个（归并同名分类：{} 个）\n\n\
+                        原目录数据已完整保留，未做删除。",
+                        new_dir.display(),
+                        summary.added_notes,
+                        summary.conflict_copies,
+                        summary.deduped_notes,
+                        summary.added_categories,
+                        summary.merged_categories,
+                    ),
+                );
+            } else {
+                if vault_replaced {
+                    sticky::close_all_sticky_windows_without_changing_open_flag();
+                    sticky::open_all_saved_desktop_notes();
+                }
+                manager::refresh_manager();
+                ui::msg_info(
+                    dlg,
+                    "存储路径已更新",
+                    &format!("数据存储路径已切换至：\n{}", new_dir.display()),
+                );
             }
-            manager::refresh_manager();
-            ui::msg_info(
-                dlg,
-                "存储路径已更新",
-                &format!("数据存储路径已切换至：\n{}", new_dir.display()),
-            );
         }
         Err(e) => {
             ui::msg_error(dlg, "切换路径失败", &e);
