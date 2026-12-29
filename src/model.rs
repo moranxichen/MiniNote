@@ -87,12 +87,12 @@ impl Default for VaultData {
         welcome.set_plain_content(
             "轻量化加密桌面便签已就绪！\r\n\r\n\
             快捷操作：\r\n\
-            • 拖动顶部栏移动窗口，拖动四边/四角缩放\r\n\
+            • 顶部格式栏支持加粗、下划线、删除线与多级列表\r\n\
+            • 列表中按 Tab / Shift+Tab 切换层级，Ctrl+滚轮缩放字号\r\n\
             • Ctrl+V 直接粘贴截图，或拖入图片文件\r\n\
-            • 点击顶部「色板」调节颜色与透明度\r\n\
+            • 点击顶部「色板」调节配色/透明度/本机字体\r\n\
             • 点击顶部「闹钟」设置单次/每天/每周提醒\r\n\
-            • 点击顶部「锁」为此便签设置独立访问密码\r\n\
-            • 所有文字与图片均已在本地加密混淆存储"
+            • 点击顶部「锁」为此便签设置独立访问密码"
                 .to_string(),
         );
 
@@ -166,6 +166,8 @@ pub struct ImageRef {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProtectedPayload {
     pub content: String,
+    #[serde(default)]
+    pub rich_rtf: Option<String>,
     pub images: Vec<ImageRef>,
 }
 
@@ -174,6 +176,8 @@ pub struct ProtectedPayload {
 pub enum NoteProtection {
     None {
         content: String,
+        #[serde(default)]
+        rich_rtf: Option<String>,
         images: Vec<ImageRef>,
     },
     Password {
@@ -233,6 +237,8 @@ pub struct Note {
     #[serde(default)]
     pub font_family: Option<String>,
     pub pinned: bool,
+    #[serde(default)]
+    pub docked_right: bool,
     pub is_open: bool,
     pub x: i32,
     pub y: i32,
@@ -256,6 +262,7 @@ impl Note {
             font_size: 10,
             font_family: None,
             pinned: false,
+            docked_right: false,
             is_open: true,
             x: 180,
             y: 140,
@@ -266,6 +273,7 @@ impl Note {
             alarm: None,
             protection: NoteProtection::None {
                 content: String::new(),
+                rich_rtf: None,
                 images: Vec::new(),
             },
         }
@@ -291,8 +299,12 @@ impl Note {
     }
 
     pub fn set_plain_content(&mut self, new_content: String) {
-        if let NoteProtection::None { content, .. } = &mut self.protection {
+        if let NoteProtection::None {
+            content, rich_rtf, ..
+        } = &mut self.protection
+        {
             *content = new_content;
+            *rich_rtf = None;
             self.updated_at = chrono::Local::now().timestamp();
         }
     }
@@ -335,7 +347,7 @@ impl Note {
     pub fn preview_text(&self) -> String {
         match &self.protection {
             NoteProtection::Password { .. } => "🔒 内容已密码保护，打开后输入密码查看".to_string(),
-            NoteProtection::None { content, images } => {
+            NoteProtection::None { content, images, .. } => {
                 let compact: String = content
                     .replace('\r', " ")
                     .replace('\n', " ")

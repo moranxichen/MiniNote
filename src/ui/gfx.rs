@@ -571,6 +571,56 @@ impl Canvas {
                 self.draw_line(lx1, y1, lx2, y1, argb(190, 0x78350F), (sz * 0.085).max(1.4));
                 self.draw_line(lx1, y2, lx3, y2, argb(160, 0x78350F), (sz * 0.085).max(1.4));
             }
+            IconKind::BulletList => {
+                // Multi-level bullet list cue: top-level dot + nested sub-dot + top-level dot
+                let ys = [cy - 3.8 * s, cy, cy + 3.8 * s];
+                let indents = [0.0, 2.2 * s, 0.0];
+                for i in 0..3 {
+                    let dx = cx - 5.2 * s + indents[i];
+                    self.fill_circle(dx, ys[i], 1.15 * s, color);
+                    self.draw_line(dx + 2.6 * s, ys[i], cx + 5.4 * s, ys[i], color, sw * 0.9);
+                }
+            }
+            IconKind::NumberList => {
+                // Ordered list: crisp "1" & "2" strokes on left + horizontal lines on right
+                // Tiny '1'
+                self.draw_line(cx - 4.4 * s, cy - 4.6 * s, cx - 4.4 * s, cy - 1.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 5.2 * s, cy - 3.8 * s, cx - 4.4 * s, cy - 4.6 * s, color, sw * 0.8);
+                // Tiny nested 'a'/dot marker on middle row
+                self.stroke_circle(cx - 3.4 * s, cy + 0.5 * s, 1.1 * s, color, sw * 0.75);
+                // Tiny bottom marker
+                self.draw_line(cx - 5.2 * s, cy + 3.8 * s, cx - 3.6 * s, cy + 3.8 * s, color, sw * 0.85);
+                // 3 lines
+                self.draw_line(cx - 1.4 * s, cy - 3.4 * s, cx + 5.4 * s, cy - 3.4 * s, color, sw * 0.9);
+                self.draw_line(cx - 0.2 * s, cy + 0.4 * s, cx + 5.4 * s, cy + 0.4 * s, color, sw * 0.9);
+                self.draw_line(cx - 1.4 * s, cy + 3.8 * s, cx + 5.4 * s, cy + 3.8 * s, color, sw * 0.9);
+            }
+            IconKind::IndentInc => {
+                // Right chevron '>' on left + indented middle lines
+                let arrow = [
+                    PointF { X: cx - 5.4 * s, Y: cy - 2.4 * s },
+                    PointF { X: cx - 3.0 * s, Y: cy },
+                    PointF { X: cx - 5.4 * s, Y: cy + 2.4 * s },
+                ];
+                self.draw_lines(&arrow, color, sw * 0.9);
+                self.draw_line(cx - 5.2 * s, cy - 4.4 * s, cx + 5.4 * s, cy - 4.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 0.6 * s, cy - 1.4 * s, cx + 5.4 * s, cy - 1.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 0.6 * s, cy + 1.4 * s, cx + 5.4 * s, cy + 1.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 5.2 * s, cy + 4.4 * s, cx + 5.4 * s, cy + 4.4 * s, color, sw * 0.85);
+            }
+            IconKind::IndentDec => {
+                // Left chevron '<' on left + lines
+                let arrow = [
+                    PointF { X: cx - 3.0 * s, Y: cy - 2.4 * s },
+                    PointF { X: cx - 5.4 * s, Y: cy },
+                    PointF { X: cx - 3.0 * s, Y: cy + 2.4 * s },
+                ];
+                self.draw_lines(&arrow, color, sw * 0.9);
+                self.draw_line(cx - 5.2 * s, cy - 4.4 * s, cx + 5.4 * s, cy - 4.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 0.6 * s, cy - 1.4 * s, cx + 5.4 * s, cy - 1.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 0.6 * s, cy + 1.4 * s, cx + 5.4 * s, cy + 1.4 * s, color, sw * 0.85);
+                self.draw_line(cx - 5.2 * s, cy + 4.4 * s, cx + 5.4 * s, cy + 4.4 * s, color, sw * 0.85);
+            }
         }
     }
 }
@@ -602,4 +652,8 @@ pub enum IconKind {
     Check,
     ResizeGrip,
     Logo,
+    BulletList,
+    NumberList,
+    IndentInc,
+    IndentDec,
 }

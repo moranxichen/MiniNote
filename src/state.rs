@@ -132,15 +132,25 @@ impl AppState {
         }
     }
 
-    /// Returns visible (content, images) if the note is either unprotected or currently unlocked.
-    pub fn get_note_visible_body(&self, note_id: &str) -> Option<(String, Vec<ImageRef>)> {
+    /// Returns visible (plain_content, rich_rtf, images) if unprotected or currently unlocked.
+    pub fn get_note_visible_body(
+        &self,
+        note_id: &str,
+    ) -> Option<(String, Option<String>, Vec<ImageRef>)> {
         let note = self.find_note(note_id)?;
         match &note.protection {
-            NoteProtection::None { content, images } => Some((content.clone(), images.clone())),
-            NoteProtection::Password { .. } => self
-                .unlocked
-                .get(note_id)
-                .map(|s| (s.payload.content.clone(), s.payload.images.clone())),
+            NoteProtection::None {
+                content,
+                rich_rtf,
+                images,
+            } => Some((content.clone(), rich_rtf.clone(), images.clone())),
+            NoteProtection::Password { .. } => self.unlocked.get(note_id).map(|s| {
+                (
+                    s.payload.content.clone(),
+                    s.payload.rich_rtf.clone(),
+                    s.payload.images.clone(),
+                )
+            }),
         }
     }
 
@@ -165,7 +175,12 @@ impl AppState {
         id
     }
 
-    pub fn update_note_content(&mut self, note_id: &str, new_content: String) {
+    pub fn update_note_content(
+        &mut self,
+        note_id: &str,
+        new_content: String,
+        new_rtf: Option<String>,
+    ) {
         let now = Local::now().timestamp();
         let is_pw = self
             .find_note(note_id)
@@ -174,10 +189,11 @@ impl AppState {
 
         if is_pw {
             if let Some(session) = self.unlocked.get_mut(note_id) {
-                if session.payload.content == new_content {
+                if session.payload.content == new_content && session.payload.rich_rtf == new_rtf {
                     return;
                 }
                 session.payload.content = new_content;
+                session.payload.rich_rtf = new_rtf;
                 if let Ok(json) = serde_json::to_vec(&session.payload) {
                     if let Ok((nonce, ciphertext)) =
                         crypto::encrypt_note_payload(&session.key, &json)
@@ -199,11 +215,15 @@ impl AppState {
                 }
             }
         } else if let Some(note) = self.find_note_mut(note_id) {
-            if let NoteProtection::None { content, .. } = &mut note.protection {
-                if *content == new_content {
+            if let NoteProtection::None {
+                content, rich_rtf, ..
+            } = &mut note.protection
+            {
+                if *content == new_content && *rich_rtf == new_rtf {
                     return;
                 }
                 *content = new_content;
+                *rich_rtf = new_rtf;
                 note.updated_at = now;
                 self.dirty = true;
             }
@@ -345,12 +365,16 @@ impl AppState {
         if password.is_empty() {
             return Err("密码不能为空".to_string());
         }
-        let (content, images) = {
+        let (content, rich_rtf, images) = {
             let note = self
                 .find_note(note_id)
                 .ok_or_else(|| "便签不存在".to_string())?;
             match &note.protection {
-                NoteProtection::None { content, images } => (content.clone(), images.clone()),
+                NoteProtection::None {
+                    content,
+                    rich_rtf,
+                    images,
+                } => (content.clone(), rich_rtf.clone(), images.clone()),
                 NoteProtection::Password { .. } => {
                     return Err("此便签已设置密码，请使用修改密码功能".to_string())
                 }
@@ -369,6 +393,7 @@ impl AppState {
 
         let payload = ProtectedPayload {
             content,
+            rich_rtf,
             images: images.clone(),
         };
         let json = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
@@ -531,6 +556,7 @@ impl AppState {
         if let Some(note) = self.find_note_mut(note_id) {
             note.protection = NoteProtection::None {
                 content: payload.content,
+                rich_rtf: payload.rich_rtf,
                 images: payload.images,
             };
             note.updated_at = Local::now().timestamp();
@@ -671,7 +697,11 @@ mod tests {
         // 1. Create custom category & note
         let cat = app.create_category("机密工作".to_string(), Some(0x3B82F6));
         let nid = app.create_note(Some(cat.id.clone()));
-        app.update_note_content(&nid, "这是需要密码保护的机密内容".to_string());
+        app.update_note_content(
+            &nid,
+            "这是需要密码保护的机密内容".to_string(),
+            Some("{\\rtf1\\ansi {\\b secret}}".to_string()),
+        );
 
         // 2. Attach an image to the note before password-locking
         let img1 = DecodedImage {
@@ -694,8 +724,9 @@ mod tests {
         assert!(app.unlock_note(&nid, "WrongPass").is_err());
         app.unlock_note(&nid, "Pass#1234").unwrap();
         assert!(app.is_note_unlocked(&nid));
-        let (body, imgs) = app.get_note_visible_body(&nid).unwrap();
+        let (body, rtf, imgs) = app.get_note_visible_body(&nid).unwrap();
         assert_eq!(body, "这是需要密码保护的机密内容");
+        assert_eq!(rtf.as_deref(), Some("{\\rtf1\\ansi {\\b secret}}"));
         assert_eq!(imgs.len(), 1);
         assert_eq!(
             app.load_image_bytes(&nid, &ref1.id).unwrap(),

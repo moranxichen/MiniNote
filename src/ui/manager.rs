@@ -322,7 +322,7 @@ impl ManagerState {
                     if n.display_title().to_lowercase().contains(&query) {
                         return true;
                     }
-                    if let Some((body, _)) = app.get_note_visible_body(&n.id) {
+                    if let Some((body, _, _)) = app.get_note_visible_body(&n.id) {
                         if body.to_lowercase().contains(&query) {
                             return true;
                         }
@@ -353,7 +353,7 @@ impl ManagerState {
                         .map(|dt| dt.format("%m-%d %H:%M").to_string())
                         .unwrap_or_default();
                     let preview = if n.is_password_protected() && is_unlocked {
-                        if let Some((content, imgs)) = app.get_note_visible_body(&n.id) {
+                        if let Some((content, _, imgs)) = app.get_note_visible_body(&n.id) {
                             let compact: String = content
                                 .replace('\r', " ")
                                 .replace('\n', "  ")
